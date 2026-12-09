@@ -29,6 +29,7 @@ import { PillButton, TextTabs } from '@/components/ui/primitives';
 import { Spacing, TouchTarget } from '@/constants/theme';
 import { ApiError, errorMessage } from '@/lib/api';
 import { authApi } from '@/lib/auth-api';
+import { getGoogleIdToken, GoogleSignInError, googleSignInAvailability } from '@/lib/google-sign-in';
 import { useSession } from '@/hooks/use-session';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -150,11 +151,39 @@ export default function SignInScreen() {
     setSuggestSignUp(false);
   };
 
-  const signInWithGoogle = () =>
-    Alert.alert(
-      'Google sign-in',
-      'Google sign-in is not available in this version of the app yet.',
-    );
+  const signInWithGoogle = () => {
+    switch (googleSignInAvailability()) {
+      case 'expo-go':
+        return Alert.alert(
+          'Google sign-in needs the full app',
+          'Expo Go cannot run Google sign-in. Use the development build of Nexora, or sign in with email or phone here.',
+        );
+      case 'not-in-build':
+        return Alert.alert(
+          'Google sign-in is not in this build',
+          'This version of the app was built without Google sign-in. Rebuild it to enable Google, or sign in with email or phone.',
+        );
+      case 'not-configured':
+        return Alert.alert(
+          'Google sign-in is not set up',
+          'Set EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID for this build to enable it.',
+        );
+    }
+
+    void run(async () => {
+      try {
+        const idToken = await getGoogleIdToken();
+        if (!idToken) return; // Cancelled in Google's account picker.
+        await completeSignIn(await authApi.google(idToken));
+      } catch (caught) {
+        if (caught instanceof GoogleSignInError) {
+          setError(caught.message);
+          return;
+        }
+        throw caught;
+      }
+    });
+  };
 
   return (
     <KeyboardAvoidingView

@@ -10,6 +10,7 @@ import {
   storeTokens,
 } from '@/lib/api';
 import { authApi } from '@/lib/auth-api';
+import { signOutOfGoogle } from '@/lib/google-sign-in';
 import { deleteSecureItem, getSecureItem, setSecureItem } from '@/lib/secure-storage';
 
 /** Last known profile, so the app can open signed-in while offline. */
@@ -43,7 +44,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const endSession = useCallback(async () => {
-    await Promise.all([clearTokens(), deleteSecureItem(PROFILE_KEY)]);
+    await Promise.all([clearTokens(), deleteSecureItem(PROFILE_KEY), signOutOfGoogle()]);
     setMe(null);
     setStatus('signedOut');
   }, []);

@@ -32,12 +32,10 @@ export type RequestClient = {
 /** User agent and IP of the caller, recorded on refresh tokens so users can review their sessions. */
 export const Client = createParamDecorator(
   (_data: unknown, context: ExecutionContext): RequestClient => {
-    const request = context
-      .switchToHttp()
-      .getRequest<{
-        ip?: string;
-        headers: Record<string, string | undefined>;
-      }>();
+    const request = context.switchToHttp().getRequest<{
+      ip?: string;
+      headers: Record<string, string | undefined>;
+    }>();
     return {
       userAgent: request.headers['user-agent'] ?? null,
       ipAddress: request.ip ?? null,

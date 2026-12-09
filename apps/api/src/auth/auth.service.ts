@@ -71,10 +71,11 @@ export class AuthService {
       };
     });
 
-    // Sign-up succeeds even if the email cannot be sent; the user can request another code.
-    await this.sendEmailVerification(user).catch((error: unknown) =>
+    // Sent in the background so a slow mail server never delays sign-up. If it fails, the
+    // account still works and the user can request a new code from their profile.
+    void this.sendWelcomeEmail(user).catch((error: unknown) =>
       this.logger.warn(
-        `Could not send verification email to user ${user.id}: ${String(error)}`,
+        `Could not send welcome email to user ${user.id}: ${String(error)}`,
       ),
     );
 
@@ -378,16 +379,33 @@ export class AuthService {
     return user;
   }
 
+  /** Welcome email with the verification code, for accounts created with email and password. */
+  private async sendWelcomeEmail(user: UserRow): Promise<void> {
+    if (!user.email) {
+      return;
+    }
+    const code = await this.issueEmailVerificationCode(user, user.email);
+    await this.notifications.sendWelcomeEmail(user.email, user.name, code);
+  }
+
+  /** Plain "verify your email" message, for resending a code later. */
   private async sendEmailVerification(user: UserRow): Promise<void> {
     if (!user.email) {
       return;
     }
-    const code = await this.codes.issue({
+    const code = await this.issueEmailVerificationCode(user, user.email);
+    await this.notifications.sendEmailCode(user.email, 'verify_email', code);
+  }
+
+  private issueEmailVerificationCode(
+    user: UserRow,
+    email: string,
+  ): Promise<string> {
+    return this.codes.issue({
       channel: 'email',
-      target: user.email,
+      target: email,
       purpose: 'verify_email',
       userId: user.id,
     });
-    await this.notifications.sendEmailCode(user.email, 'verify_email', code);
   }
 }

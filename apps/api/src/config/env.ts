@@ -11,11 +11,16 @@ const csv = z
       .filter(Boolean),
   );
 
+/** "true"/"false" (also 1/0, yes/no) from an environment variable. */
+const booleanString = z
+  .enum(['true', 'false', '1', '0', 'yes', 'no'])
+  .transform((value) => ['true', '1', 'yes'].includes(value));
+
 const envSchema = z.object({
   NODE_ENV: z
     .enum(['development', 'test', 'production'])
     .default('development'),
-  PORT: z.coerce.number().int().positive().default(3000),
+  PORT: z.coerce.number().int().positive().default(5000),
   DATABASE_URL: z.string().min(1),
 
   /** HMAC key for access tokens. Generate with: node -e "console.log(crypto.randomBytes(48).toString('base64url'))" */
@@ -38,10 +43,21 @@ const envSchema = z.object({
   GOOGLE_CLIENT_IDS: csv,
 
   /**
-   * How email/SMS codes are delivered. `log` writes them to the server log and is only
-   * allowed outside production; real providers are added when they are chosen.
+   * How email is delivered. `log` writes codes to the server log (development only);
+   * `smtp` sends real email through the SMTP_* settings below.
    */
-  MAIL_TRANSPORT: z.enum(['log']).default('log'),
+  MAIL_TRANSPORT: z.enum(['log', 'smtp']).default('log'),
+  /** Sender shown to recipients, e.g. `Nexora <no-reply@yourdomain.com>`. Required for smtp. */
+  MAIL_FROM: z.string().trim().min(1).optional(),
+  SMTP_HOST: z.string().trim().min(1).optional(),
+  /** 587 (STARTTLS) is the usual choice; 465 needs SMTP_SECURE=true. */
+  SMTP_PORT: z.coerce.number().int().positive().default(587),
+  /** true = TLS from the first byte (port 465). false = upgrade with STARTTLS (port 587). */
+  SMTP_SECURE: booleanString.default(false),
+  SMTP_USER: z.string().trim().min(1).optional(),
+  SMTP_PASS: z.string().min(1).optional(),
+
+  /** How SMS codes are delivered. Only `log` exists until an SMS provider is chosen. */
   SMS_TRANSPORT: z.enum(['log']).default('log'),
 });
 
@@ -59,6 +75,19 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   }
 
   const env = result.data;
+  if (env.MAIL_TRANSPORT === 'smtp') {
+    const missing: string[] = [];
+    if (!env.SMTP_HOST) missing.push('SMTP_HOST');
+    if (!env.MAIL_FROM) missing.push('MAIL_FROM');
+    // Credentials come as a pair: a user without a password (or the reverse) is a typo, not "no auth".
+    if (env.SMTP_USER && !env.SMTP_PASS) missing.push('SMTP_PASS');
+    if (env.SMTP_PASS && !env.SMTP_USER) missing.push('SMTP_USER');
+    if (missing.length > 0) {
+      throw new Error(
+        `MAIL_TRANSPORT=smtp needs these settings: ${missing.join(', ')}`,
+      );
+    }
+  }
   if (
     env.NODE_ENV === 'production' &&
     (env.MAIL_TRANSPORT === 'log' || env.SMS_TRANSPORT === 'log')

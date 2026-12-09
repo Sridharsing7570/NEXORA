@@ -105,3 +105,78 @@ describe('AuthService.login', () => {
     expect(issue).toHaveBeenCalledWith('user-1', client);
   });
 });
+
+describe('AuthService.register', () => {
+  const created = userRow({
+    email: 'new@example.com',
+    name: 'New Reader',
+    passwordHash: 'hash',
+  });
+  const findByEmail = jest.fn<Promise<UserRow | undefined>, [string]>();
+  const createWithPersonalWorkspace = jest.fn<Promise<UserRow>, unknown[]>();
+  const issue = jest.fn<Promise<AuthTokens>, unknown[]>();
+  const issueCode = jest.fn<Promise<string>, unknown[]>();
+  const sendWelcomeEmail = jest.fn<
+    Promise<void>,
+    [string, string | null, string]
+  >();
+
+  const service = new AuthService(
+    {
+      transaction: (run: (tx: unknown) => unknown) => run({}),
+    } as unknown as Database,
+    { findByEmail, createWithPersonalWorkspace } as unknown as UsersService,
+    { issue } as unknown as TokensService,
+    { issue: issueCode } as unknown as VerificationCodesService,
+    { sendWelcomeEmail } as unknown as NotificationsService,
+    {} as GoogleIdTokenVerifier,
+  );
+
+  /** Lets the background email task run before asserting on it. */
+  const flushBackgroundWork = () =>
+    new Promise((resolve) => setImmediate(resolve));
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    findByEmail.mockResolvedValue(undefined);
+    createWithPersonalWorkspace.mockResolvedValue(created);
+    issue.mockResolvedValue(tokens);
+    issueCode.mockResolvedValue('246810');
+    sendWelcomeEmail.mockResolvedValue(undefined);
+  });
+
+  it('sends the welcome email with a verification code to the new address', async () => {
+    const result = await service.register(
+      { email: 'new@example.com', password: 'long-enough', name: 'New Reader' },
+      client,
+    );
+    await flushBackgroundWork();
+
+    expect(result.isNewUser).toBe(true);
+    expect(issueCode).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: 'email',
+        target: 'new@example.com',
+        purpose: 'verify_email',
+        userId: 'user-1',
+      }),
+    );
+    expect(sendWelcomeEmail).toHaveBeenCalledWith(
+      'new@example.com',
+      'New Reader',
+      '246810',
+    );
+  });
+
+  it('still signs the user up when the email cannot be sent', async () => {
+    sendWelcomeEmail.mockRejectedValue(new Error('SMTP down'));
+
+    const result = await service.register(
+      { email: 'new@example.com', password: 'long-enough' },
+      client,
+    );
+    await flushBackgroundWork();
+
+    expect(result).toMatchObject({ isNewUser: true, tokens });
+  });
+});

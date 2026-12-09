@@ -26,4 +26,36 @@ describe('loadEnv', () => {
       /leak sign-in codes/,
     );
   });
+
+  it('requires the SMTP essentials when MAIL_TRANSPORT=smtp', () => {
+    expect(() => loadEnv({ ...valid, MAIL_TRANSPORT: 'smtp' })).toThrow(
+      /SMTP_HOST, MAIL_FROM/,
+    );
+    expect(() =>
+      loadEnv({
+        ...valid,
+        MAIL_TRANSPORT: 'smtp',
+        SMTP_HOST: 'h',
+        MAIL_FROM: 'f',
+        SMTP_USER: 'u',
+      }),
+    ).toThrow(/SMTP_PASS/);
+  });
+
+  it('accepts a complete SMTP setup', () => {
+    const env = loadEnv({
+      ...valid,
+      NODE_ENV: 'development',
+      MAIL_TRANSPORT: 'smtp',
+      MAIL_FROM: 'Nexora <no-reply@example.com>',
+      SMTP_HOST: 'smtp.example.com',
+      SMTP_PORT: '465',
+      SMTP_SECURE: 'true',
+      SMTP_USER: 'user',
+      SMTP_PASS: 'pass',
+    });
+
+    expect(env.SMTP_PORT).toBe(465);
+    expect(env.SMTP_SECURE).toBe(true);
+  });
 });
