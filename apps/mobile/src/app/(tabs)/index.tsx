@@ -6,9 +6,11 @@ import { FloatingAction, Screen } from '@/components/screen';
 import { ThemedText } from '@/components/themed-text';
 import { BigPercent, ListRow, SectionLabel } from '@/components/ui/primitives';
 import { Spacing, TouchTarget } from '@/constants/theme';
-import { books, findCollection, highlights, journalEntries, pages } from '@/data/sample';
+import { books, highlights, journalEntries } from '@/data/sample';
+import { useNotes } from '@/hooks/use-notes';
 import { displayName, useSession } from '@/hooks/use-session';
 import { useTheme } from '@/hooks/use-theme';
+import { editedLabel } from '@/lib/notes';
 
 function greeting(hour: number) {
   if (hour < 12) return 'Good morning';
@@ -35,8 +37,8 @@ export default function HomeScreen() {
   const dateLabel = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
 
   const currentBook = books.find((book) => book.status === 'reading');
-  // Sample data is already in most-recently-edited order; skip the index page at the top.
-  const recentPages = pages.filter((page) => !page.archived).slice(1, 4);
+  const recent = useNotes('active', 3);
+  const recentPages = recent.items;
 
   return (
     <Screen fab={<FloatingAction label="Write" icon="pen" onPress={() => router.push('/page/new')} />}>
@@ -94,6 +96,18 @@ export default function HomeScreen() {
 
       <View style={styles.section}>
         <SectionLabel>Recently written</SectionLabel>
+        {recent.status === 'ready' && recentPages.length === 0 ? (
+          <ThemedText type="body" themeColor="textSecondary" style={{ paddingVertical: 14 }}>
+            Nothing yet. Tap Write to start your first page.
+          </ThemedText>
+        ) : null}
+        {recent.status === 'error' ? (
+          <Pressable onPress={() => void recent.retry()} accessibilityRole="button" style={{ paddingVertical: 14 }}>
+            <ThemedText type="body" themeColor="textSecondary">
+              Could not load your pages. Tap to retry.
+            </ThemedText>
+          </Pressable>
+        ) : null}
         {recentPages.map((page, index) => (
           <ListRow
             key={page.id}
@@ -104,9 +118,9 @@ export default function HomeScreen() {
               {String(index + 1).padStart(2, '0')}
             </ThemedText>
             <View style={{ flex: 1, gap: 2 }}>
-              <ThemedText type="item">{page.title}</ThemedText>
+              <ThemedText type="item">{page.title.trim() || 'Untitled'}</ThemedText>
               <ThemedText type="caption" themeColor="textSecondary">
-                {findCollection(page.collectionId)?.name} · {page.editedLabel}
+                Edited {editedLabel(page.updatedAt)}
               </ThemedText>
             </View>
           </ListRow>

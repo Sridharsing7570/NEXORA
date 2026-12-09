@@ -1,6 +1,8 @@
-import { useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -17,10 +19,14 @@ import { blockTypes, BlockView } from '@/components/editor/block-view';
 import { Icon, type IconName } from '@/components/icon';
 import { StackHeader } from '@/components/stack-header';
 import { ThemedText } from '@/components/themed-text';
-import { IconButton, Rule } from '@/components/ui/primitives';
+import { EmptyState, IconButton, PillButton, Rule } from '@/components/ui/primitives';
 import { Fonts, MaxContentWidth, Radius, Spacing, TouchTarget } from '@/constants/theme';
-import { createId, findCollection, findPage, type Block, type BlockType } from '@/data/sample';
+import { useNoteAutosave, type SaveStatus } from '@/hooks/use-note-autosave';
 import { useTheme } from '@/hooks/use-theme';
+import { useWorkspace } from '@/hooks/use-workspace';
+import { ApiError, errorMessage } from '@/lib/api';
+import { emptyBlock, fromNoteBlock, type BlockType, type EditorBlock as Block } from '@/lib/notes';
+import { notesApi } from '@/lib/notes-api';
 
 /** Block types the toolbar can switch the focused block to in one tap. */
 const quickTypes: { type: BlockType; label: string; icon: IconName }[] = [
@@ -31,30 +37,75 @@ const quickTypes: { type: BlockType; label: string; icon: IconName }[] = [
   { type: 'code', label: 'Turn into code', icon: 'code' },
 ];
 
+type LoadState = { status: 'loading' } | { status: 'ready' } | { status: 'error'; message: string; missing: boolean };
+
 /**
- * Prototype block editor: one plain-text input per block, held in local state.
- * It exists to try out mobile editing behaviour before committing to an editor library;
- * saving, rich text and drag-to-reorder come later.
+ * Block editor: one plain-text input per block. Changes save automatically (see
+ * useNoteAutosave); a new note is created on the server once it has content.
  */
 export default function PageEditorScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const source = id === 'new' ? undefined : findPage(id);
+  const isNew = id === 'new';
+  const { workspaceId } = useWorkspace();
+  const autosave = useNoteAutosave(workspaceId, isNew ? null : id);
 
-  const [title, setTitle] = useState(source?.title ?? '');
-  const [favorite, setFavorite] = useState(source?.favorite ?? false);
-  const [blocks, setBlocks] = useState<Block[]>(
-    () => source?.blocks ?? [{ id: createId(), type: 'paragraph', content: '' }],
-  );
+  const [load, setLoad] = useState<LoadState>(isNew ? { status: 'ready' } : { status: 'loading' });
+  const [title, setTitle] = useState('');
+  const [favorite, setFavorite] = useState(false);
+  const [archived, setArchived] = useState(false);
+  const [trashed, setTrashed] = useState(false);
+  const [blocks, setBlocks] = useState<Block[]>(() => [emptyBlock()]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  /** Set by user edits only, so loading the note does not trigger a save. */
+  const edited = useRef(false);
 
-  const updateBlock = (blockId: string, patch: Partial<Block>) =>
+  const fetchNote = useCallback(async () => {
+    if (isNew) return;
+    if (!workspaceId) {
+      setLoad({ status: 'error', message: 'Your workspace has not loaded yet.', missing: false });
+      return;
+    }
+    setLoad({ status: 'loading' });
+    try {
+      const note = await notesApi.get(workspaceId, id);
+      setTitle(note.title);
+      setFavorite(note.favorite);
+      setArchived(note.archivedAt !== null);
+      setTrashed(note.deletedAt !== null);
+      setBlocks(note.blocks.length > 0 ? note.blocks.map(fromNoteBlock) : [emptyBlock()]);
+      setLoad({ status: 'ready' });
+    } catch (error) {
+      const missing = error instanceof ApiError && error.status === 404;
+      setLoad({ status: 'error', message: missing ? 'This note was deleted.' : errorMessage(error), missing });
+    }
+  }, [isNew, workspaceId, id]);
+
+  useEffect(() => {
+    void fetchNote();
+  }, [fetchNote]);
+
+  const { saveContent } = autosave;
+  useEffect(() => {
+    if (edited.current) saveContent(title, blocks);
+  }, [title, blocks, saveContent]);
+
+  const changeTitle = (value: string) => {
+    edited.current = true;
+    setTitle(value);
+  };
+
+  const updateBlock = (blockId: string, patch: Partial<Block>) => {
+    edited.current = true;
     setBlocks((current) => current.map((block) => (block.id === blockId ? { ...block, ...patch } : block)));
+  };
 
   const insertBlock = (type: BlockType) => {
-    const block: Block = { id: createId(), type, content: '', checked: type === 'todo' ? false : undefined };
+    edited.current = true;
+    const block = emptyBlock(type);
     setBlocks((current) => {
       const index = current.findIndex((item) => item.id === focusedId);
       if (index < 0) return [...current, block];
@@ -65,11 +116,70 @@ export default function PageEditorScreen() {
   };
 
   const convertFocused = (type: BlockType) => {
-    if (!focusedId) return;
+    if (!focusedId || trashed) return;
     const focused = blocks.find((block) => block.id === focusedId);
     // Tapping the active type again turns the block back into plain text.
     updateBlock(focusedId, { type: focused?.type === type ? 'paragraph' : type });
   };
+
+  const toggleFavorite = () => {
+    const next = !favorite;
+    setFavorite(next);
+    autosave.saveFlags({ favorite: next });
+  };
+
+  const moveToTrash = async () => {
+    try {
+      await autosave.flush();
+      const noteId = autosave.getNoteId();
+      if (workspaceId && noteId) await notesApi.trash(workspaceId, noteId);
+      router.back();
+    } catch (error) {
+      Alert.alert('Could not move to trash', errorMessage(error));
+    }
+  };
+
+  const openActions = () =>
+    Alert.alert(title.trim() || 'Untitled', undefined, [
+      {
+        text: archived ? 'Unarchive' : 'Archive',
+        onPress: () => {
+          setArchived(!archived);
+          autosave.saveFlags({ archived: !archived });
+        },
+      },
+      { text: 'Move to trash', style: 'destructive', onPress: () => void moveToTrash() },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+
+  const restore = async () => {
+    if (!workspaceId) return;
+    try {
+      const note = await notesApi.restore(workspaceId, id);
+      setTrashed(false);
+      setArchived(note.archivedAt !== null);
+    } catch (error) {
+      Alert.alert('Could not restore', errorMessage(error));
+    }
+  };
+
+  const deleteForever = () =>
+    Alert.alert('Delete forever?', 'This note and its sub-pages will be gone for good.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete forever',
+        style: 'destructive',
+        onPress: async () => {
+          if (!workspaceId) return;
+          try {
+            await notesApi.deletePermanently(workspaceId, id);
+            router.back();
+          } catch (error) {
+            Alert.alert('Could not delete', errorMessage(error));
+          }
+        },
+      },
+    ]);
 
   // Numbered list items count up within each consecutive run.
   const listNumbers = blocks.reduce<number[]>((numbers, block, index) => {
@@ -78,51 +188,80 @@ export default function PageEditorScreen() {
     return numbers;
   }, []);
 
-  const collection = source ? findCollection(source.collectionId) : undefined;
-  const parent = source?.parentId ? findPage(source.parentId) : undefined;
-  const breadcrumb = [collection?.name, parent?.title].filter(Boolean).join(' / ');
+  const header = (
+    <View style={{ paddingTop: insets.top }}>
+      <StackHeader
+        backLabel="Notes"
+        actions={
+          load.status === 'ready' && !trashed ? (
+            <View style={styles.actions}>
+              <SaveIndicator status={autosave.status} error={autosave.error} onRetry={autosave.flush} />
+              <IconButton
+                icon={favorite ? 'star' : 'starOutline'}
+                label={favorite ? 'Remove from favorites' : 'Add to favorites'}
+                color={favorite ? theme.accent : theme.text}
+                onPress={toggleFavorite}
+              />
+              <IconButton icon="more" label="More actions" onPress={openActions} />
+            </View>
+          ) : undefined
+        }
+      />
+    </View>
+  );
+
+  if (load.status !== 'ready') {
+    return (
+      <View style={[styles.root, { backgroundColor: theme.background }]}>
+        {header}
+        <View style={styles.centered}>
+          {load.status === 'loading' ? (
+            <ActivityIndicator color={theme.textSecondary} />
+          ) : (
+            <>
+              <EmptyState title={load.missing ? 'Note not found' : 'Could not open note'} message={load.message} />
+              {load.missing ? null : <PillButton label="Try again" onPress={() => void fetchNote()} />}
+            </>
+          )}
+        </View>
+      </View>
+    );
+  }
 
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: theme.background }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={{ paddingTop: insets.top }}>
-        <StackHeader
-          backLabel="Notes"
-          actions={
-            <IconButton
-              icon={favorite ? 'star' : 'starOutline'}
-              label={favorite ? 'Remove from favorites' : 'Add to favorites'}
-              color={favorite ? theme.accent : theme.text}
-              onPress={() => setFavorite((value) => !value)}
-            />
-          }
-        />
-      </View>
+      {header}
 
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
-        {breadcrumb ? (
+        {trashed ? (
+          <View style={[styles.banner, { borderColor: theme.border }]}>
+            <ThemedText type="small" themeColor="textSecondary">
+              This note is in the trash.
+            </ThemedText>
+            <View style={styles.bannerActions}>
+              <PillButton label="Restore" onPress={() => void restore()} />
+              <PillButton label="Delete forever" filled={false} onPress={deleteForever} />
+            </View>
+          </View>
+        ) : archived ? (
           <ThemedText type="overline" themeColor="textSecondary">
-            {breadcrumb}
+            Archived
           </ThemedText>
         ) : null}
 
         <TextInput
           value={title}
-          onChangeText={setTitle}
+          onChangeText={changeTitle}
+          editable={!trashed}
           placeholder="Untitled"
           placeholderTextColor={theme.textSecondary}
           accessibilityLabel="Page title"
           multiline
-          autoFocus={!source}
+          autoFocus={isNew}
           style={[styles.title, { color: theme.text }]}
         />
-
-        {source && source.tags.length > 0 ? (
-          <ThemedText type="small" style={{ color: theme.accent }}>
-            {source.tags.map((tag) => `#${tag}`).join('  ')}
-          </ThemedText>
-        ) : null}
 
         <Rule strong style={styles.titleRule} />
 
@@ -134,17 +273,21 @@ export default function PageEditorScreen() {
               listNumber={listNumbers[index] ?? 0}
               onChange={(patch) => updateBlock(block.id, patch)}
               onFocus={() => setFocusedId(block.id)}
+              editable={!trashed}
             />
           ))}
         </View>
 
-        <Pressable onPress={() => setMenuOpen(true)} accessibilityRole="button" style={styles.addBlock}>
-          <ThemedText type="reading" themeColor="textSecondary" style={{ fontStyle: 'italic' }}>
-            + Add a block
-          </ThemedText>
-        </Pressable>
+        {trashed ? null : (
+          <Pressable onPress={() => setMenuOpen(true)} accessibilityRole="button" style={styles.addBlock}>
+            <ThemedText type="reading" themeColor="textSecondary" style={{ fontStyle: 'italic' }}>
+              + Add a block
+            </ThemedText>
+          </Pressable>
+        )}
       </ScrollView>
 
+      {trashed ? null : (
       <View
         accessibilityRole="toolbar"
         style={[
@@ -165,6 +308,7 @@ export default function PageEditorScreen() {
         ))}
         <IconButton icon="keyboardHide" label="Hide keyboard" onPress={Keyboard.dismiss} />
       </View>
+      )}
 
       <Modal visible={menuOpen} transparent animationType="slide" onRequestClose={() => setMenuOpen(false)}>
         <Pressable
@@ -209,9 +353,64 @@ export default function PageEditorScreen() {
   );
 }
 
+/** "Saving…" / "Saved" / "Not saved · Retry" next to the header actions. */
+function SaveIndicator({
+  status,
+  error,
+  onRetry,
+}: {
+  status: SaveStatus;
+  error: string | null;
+  onRetry: () => Promise<void>;
+}) {
+  const theme = useTheme();
+  if (status === 'idle') return null;
+
+  if (status === 'error') {
+    return (
+      <Pressable
+        onPress={() => void onRetry().catch(() => undefined)}
+        accessibilityRole="button"
+        accessibilityLabel={`Not saved. ${error ?? ''} Tap to retry.`}
+        hitSlop={8}>
+        <ThemedText type="caption" style={{ color: theme.danger }}>
+          Not saved · Retry
+        </ThemedText>
+      </Pressable>
+    );
+  }
+
+  return (
+    <ThemedText type="caption" themeColor="textSecondary" accessibilityLiveRegion="polite">
+      {status === 'saved' ? 'Saved' : 'Saving…'}
+    </ThemedText>
+  );
+}
+
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+  },
+  actions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
+  centered: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.three,
+    paddingHorizontal: Spacing.gutter,
+  },
+  banner: {
+    gap: Spacing.two,
+    paddingVertical: Spacing.three,
+    borderBottomWidth: 1,
+  },
+  bannerActions: {
+    flexDirection: 'row',
+    gap: Spacing.two,
   },
   content: {
     gap: 10,

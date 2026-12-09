@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, TextInput, View, type TextStyle } from 'react-na
 import { Icon, type IconName } from '@/components/icon';
 import { ThemedText } from '@/components/themed-text';
 import { Fonts, Radius, Spacing } from '@/constants/theme';
-import type { Block, BlockType } from '@/data/sample';
+import type { BlockType, EditorBlock as Block } from '@/lib/notes';
 import { useTheme } from '@/hooks/use-theme';
 
 export const blockTypes: { type: BlockType; label: string; icon: IconName }[] = [
@@ -55,9 +55,11 @@ type BlockViewProps = {
   listNumber: number;
   onChange: (patch: Partial<Block>) => void;
   onFocus: () => void;
+  /** False for read-only notes (in the trash). */
+  editable?: boolean;
 };
 
-export function BlockView({ block, listNumber, onChange, onFocus }: BlockViewProps) {
+export function BlockView({ block, listNumber, onChange, onFocus, editable = true }: BlockViewProps) {
   const theme = useTheme();
 
   if (block.type === 'divider') {
@@ -93,6 +95,7 @@ export function BlockView({ block, listNumber, onChange, onFocus }: BlockViewPro
       multiline
       value={block.content}
       onChangeText={(content) => onChange({ content })}
+      editable={editable}
       onFocus={onFocus}
       placeholder={placeholders[block.type]}
       placeholderTextColor={theme.textSecondary}
@@ -120,6 +123,7 @@ export function BlockView({ block, listNumber, onChange, onFocus }: BlockViewPro
         <View style={styles.row}>
           <Pressable
             onPress={() => onChange({ checked: !block.checked })}
+            disabled={!editable}
             accessibilityRole="checkbox"
             accessibilityState={{ checked: Boolean(block.checked) }}
             hitSlop={12}
