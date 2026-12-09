@@ -2,7 +2,7 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useColorScheme } from 'react-native';
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
+import { NexoraSplash } from '@/components/nexora-splash';
 import { Colors } from '@/constants/theme';
 import { SessionProvider, useSession } from '@/hooks/use-session';
 
@@ -28,8 +28,8 @@ export default function RootLayout() {
             border: colors.border,
           },
         }}>
-        <AnimatedSplashOverlay />
         <RootNavigator />
+        <NexoraSplash />
       </ThemeProvider>
     </SessionProvider>
   );
