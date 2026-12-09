@@ -9,6 +9,7 @@ import { ConfigModule } from './config/config.module';
 import { DatabaseModule } from './db/database.module';
 import { UsersModule } from './users/users.module';
 import { NotesModule } from './notes/notes.module';
+import { JournalModule } from './journal/journal.module';
 
 import { AppService } from './app.service';
 import { AppController } from './app.controller';
@@ -22,6 +23,7 @@ import { AppController } from './app.controller';
     AuthModule,
     UsersModule,
     NotesModule,
+    JournalModule,
     LinksModule,
   ],
   controllers: [AppController],

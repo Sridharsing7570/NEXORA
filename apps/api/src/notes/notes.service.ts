@@ -20,13 +20,16 @@ import type { z } from 'zod';
 
 import { isUniqueViolation } from '../common/database-errors';
 import { keyAfter, sequentialKeys } from '../common/positions';
+import {
+  assertWorkspaceMember,
+  type WorkspaceScope,
+} from '../common/workspace-access';
 import { DB, type Database, type DbExecutor } from '../db';
 import {
   blocks,
   pageFavorites,
   pages,
   searchDocuments,
-  workspaceMembers,
 } from '../db/schema';
 
 /** Requests after Zod parsing (defaults applied). */
@@ -38,15 +41,14 @@ type ParsedBlock = ParsedCreateNote['blocks'][number];
 type PageRow = typeof pages.$inferSelect;
 type BlockRow = typeof blocks.$inferSelect;
 
-/** Who is acting, and in which workspace. */
-export type NoteScope = { userId: string; workspaceId: string };
+export type NoteScope = WorkspaceScope;
 
 @Injectable()
 export class NotesService {
   constructor(@Inject(DB) private readonly db: Database) {}
 
   async list(scope: NoteScope, query: ParsedListQuery): Promise<NoteList> {
-    await this.assertMember(scope);
+    await assertWorkspaceMember(this.db, scope);
     const after = query.cursor ? decodeCursor(query.cursor) : null;
 
     const viewFilter = {
@@ -97,12 +99,12 @@ export class NotesService {
   }
 
   async get(scope: NoteScope, noteId: string): Promise<Note> {
-    await this.assertMember(scope);
+    await assertWorkspaceMember(this.db, scope);
     return this.load(this.db, scope, noteId);
   }
 
   async create(scope: NoteScope, input: ParsedCreateNote): Promise<Note> {
-    await this.assertMember(scope);
+    await assertWorkspaceMember(this.db, scope);
 
     return this.db.transaction(async (tx) => {
       const parentId = input.parentId ?? null;
@@ -150,7 +152,7 @@ export class NotesService {
     noteId: string,
     changes: ParsedUpdateNote,
   ): Promise<Note> {
-    await this.assertMember(scope);
+    await assertWorkspaceMember(this.db, scope);
 
     return this.db.transaction(async (tx) => {
       // Lock the note so two saves of the same note apply one after the other.
@@ -205,7 +207,7 @@ export class NotesService {
 
   /** Moves the note and its sub-notes to the trash. */
   async trash(scope: NoteScope, noteId: string): Promise<void> {
-    await this.assertMember(scope);
+    await assertWorkspaceMember(this.db, scope);
 
     await this.db.transaction(async (tx) => {
       await this.findLivePage(tx, scope.workspaceId, noteId, 'Note not found.');
@@ -239,7 +241,7 @@ export class NotesService {
    * parent is still in the trash, the note moves to the top level.
    */
   async restore(scope: NoteScope, noteId: string): Promise<Note> {
-    await this.assertMember(scope);
+    await assertWorkspaceMember(this.db, scope);
 
     return this.db.transaction(async (tx) => {
       const [page] = await tx
@@ -292,7 +294,7 @@ export class NotesService {
 
   /** Permanently deletes a trashed note and everything under it. */
   async deletePermanently(scope: NoteScope, noteId: string): Promise<void> {
-    await this.assertMember(scope);
+    await assertWorkspaceMember(this.db, scope);
 
     await this.db.transaction(async (tx) => {
       const [page] = await tx
@@ -325,23 +327,6 @@ export class NotesService {
   }
 
   // -------------------------------------------------------------------------------------------
-
-  /** 404 rather than 403 for workspaces the user is not in, so ids of others' workspaces don't leak. */
-  private async assertMember(scope: NoteScope): Promise<void> {
-    const [membership] = await this.db
-      .select({ userId: workspaceMembers.userId })
-      .from(workspaceMembers)
-      .where(
-        and(
-          eq(workspaceMembers.workspaceId, scope.workspaceId),
-          eq(workspaceMembers.userId, scope.userId),
-        ),
-      )
-      .limit(1);
-    if (!membership) {
-      throw new NotFoundException('Workspace not found.');
-    }
-  }
 
   private async isLive(
     executor: DbExecutor,
