@@ -1,0 +1,27 @@
+# Build context is the repo root (Dockerfiles live in apps/*). Keep it small and free of secrets.
+
+# Dependencies and build output: always rebuilt inside the image
+**/node_modules
+**/dist
+**/.next
+**/.expo
+**/.turbo
+**/coverage
+# Stale TypeScript build info makes `tsc -b` skip emitting dist/ (the image would then crash with
+# "Cannot find module '@repo/api'"). Some are committed, so they must be excluded here.
+**/*.tsbuildinfo
+
+# Secrets: production values come from the runtime (e.g. AWS Secrets Manager), never the image
+**/.env
+**/.env.*
+!**/.env.example
+**/*.pem
+
+# Not needed to build any server image
+.git
+.design
+**/.vscode
+**/.idea
+**/*.log
+apps/mobile/ios
+apps/mobile/android
