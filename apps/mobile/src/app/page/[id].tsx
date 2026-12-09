@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { blockTypes, BlockView } from '@/components/editor/block-view';
 import { Icon, type IconName } from '@/components/icon';
 import { StackHeader } from '@/components/stack-header';
+import { ActionSheet } from '@/components/ui/action-sheet';
 import { ThemedText } from '@/components/themed-text';
 import { EmptyState, IconButton, PillButton, Rule } from '@/components/ui/primitives';
 import { Fonts, MaxContentWidth, Radius, Spacing, TouchTarget } from '@/constants/theme';
@@ -60,6 +61,7 @@ export default function PageEditorScreen() {
   const [blocks, setBlocks] = useState<Block[]>(() => [emptyBlock()]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
   /** Set by user edits only, so loading the note does not trigger a save. */
   const edited = useRef(false);
 
@@ -139,18 +141,15 @@ export default function PageEditorScreen() {
     }
   };
 
-  const openActions = () =>
-    Alert.alert(title.trim() || 'Untitled', undefined, [
-      {
-        text: archived ? 'Unarchive' : 'Archive',
-        onPress: () => {
-          setArchived(!archived);
-          autosave.saveFlags({ archived: !archived });
-        },
-      },
-      { text: 'Move to trash', style: 'destructive', onPress: () => void moveToTrash() },
-      { text: 'Cancel', style: 'cancel' },
-    ]);
+  const toggleArchived = () => {
+    setArchived(!archived);
+    autosave.saveFlags({ archived: !archived });
+  };
+
+  const words = countWords(title, blocks);
+  const sheetSubtitle = [`${words} ${words === 1 ? 'word' : 'words'}`, archived ? 'Archived' : null]
+    .filter(Boolean)
+    .join(' · ');
 
   const restore = async () => {
     if (!workspaceId) return;
@@ -202,7 +201,7 @@ export default function PageEditorScreen() {
                 color={favorite ? theme.accent : theme.text}
                 onPress={toggleFavorite}
               />
-              <IconButton icon="more" label="More actions" onPress={openActions} />
+              <IconButton icon="more" label="More actions" onPress={() => setActionsOpen(true)} />
             </View>
           ) : undefined
         }
@@ -310,6 +309,36 @@ export default function PageEditorScreen() {
       </View>
       )}
 
+      <ActionSheet
+        visible={actionsOpen}
+        onClose={() => setActionsOpen(false)}
+        overline="Page"
+        title={title.trim() || 'Untitled'}
+        subtitle={sheetSubtitle}
+        actions={[
+          archived
+            ? {
+                label: 'Unarchive',
+                description: 'Bring it back to All.',
+                icon: 'unarchive',
+                onPress: toggleArchived,
+              }
+            : {
+                label: 'Archive',
+                description: 'Hide it from All. It stays in Archive.',
+                icon: 'archive',
+                onPress: toggleArchived,
+              },
+          {
+            label: 'Move to trash',
+            description: 'You can restore it from Trash.',
+            icon: 'trash',
+            destructive: true,
+            onPress: () => void moveToTrash(),
+          },
+        ]}
+      />
+
       <Modal visible={menuOpen} transparent animationType="slide" onRequestClose={() => setMenuOpen(false)}>
         <Pressable
           style={styles.backdrop}
@@ -351,6 +380,13 @@ export default function PageEditorScreen() {
       </Modal>
     </KeyboardAvoidingView>
   );
+}
+
+function countWords(title: string, blocks: Block[]): number {
+  return [title, ...blocks.map((block) => block.content)]
+    .join(' ')
+    .split(/\s+/)
+    .filter(Boolean).length;
 }
 
 /** "Saving…" / "Saved" / "Not saved · Retry" next to the header actions. */

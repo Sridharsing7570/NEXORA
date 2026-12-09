@@ -41,6 +41,9 @@ const icons = {
   divider: { ios: 'minus', android: 'horizontal_rule', web: 'horizontal_rule' },
   image: { ios: 'photo', android: 'image', web: 'image' },
   check: { ios: 'checkmark', android: 'check', web: 'check' },
+  archive: { ios: 'archivebox', android: 'archive', web: 'archive' },
+  unarchive: { ios: 'tray.and.arrow.up', android: 'unarchive', web: 'unarchive' },
+  trash: { ios: 'trash', android: 'delete', web: 'delete' },
   eye: { ios: 'eye', android: 'visibility', web: 'visibility' },
   eyeSlash: { ios: 'eye.slash', android: 'visibility_off', web: 'visibility_off' },
   keyboardHide: {
