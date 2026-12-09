@@ -8,6 +8,7 @@ import { AccessTokenGuard } from './auth/access-token.guard';
 import { ConfigModule } from './config/config.module';
 import { DatabaseModule } from './db/database.module';
 import { UsersModule } from './users/users.module';
+import { NotesModule } from './notes/notes.module';
 
 import { AppService } from './app.service';
 import { AppController } from './app.controller';
@@ -20,6 +21,7 @@ import { AppController } from './app.controller';
     ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 120 }]),
     AuthModule,
     UsersModule,
+    NotesModule,
     LinksModule,
   ],
   controllers: [AppController],
